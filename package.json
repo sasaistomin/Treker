@@ -1,0 +1,15 @@
+{
+  "name": "budget-treker",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "test:update": "playwright test --update-snapshots"
+  },
+  "devDependencies": {
+    "@fortawesome/free-solid-svg-icons": "^6.5.2",
+    "@playwright/test": "^1.50.0",
+    "chart.js": "^4.4.1",
+    "postcss": "^8.5.33",
+    "tailwindcss": "^3.4.19"
+  }
+}

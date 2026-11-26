@@ -1,0 +1,1052 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Бюджет</title>
+
+  <!-- PWA / iOS -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Бюджет" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta name="theme-color" content="#F2F2F7" id="themeColorMeta" />
+
+  <!-- Tailwind -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    if (window.tailwind) tailwind.config = { darkMode: 'class' };
+    // Применяем тему до отрисовки, чтобы не было «вспышки»
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('budget.uah.v1') || localStorage.getItem('budget.v1') || '{}');
+        var mode = s.theme || 'auto';
+        var dark = mode === 'dark' || (mode === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+        if (dark) document.documentElement.classList.add('dark');
+      } catch (e) {}
+    })();
+  </script>
+
+  <!-- FontAwesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <style>
+    /* Безопасные зоны iPhone (Dynamic Island, индикатор «Домой», боковые вырезы в альбомной ориентации).
+       Через переменные, чтобы их можно было подменить в тестах. */
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+      --sal: env(safe-area-inset-left, 0px);
+      --sar: env(safe-area-inset-right, 0px);
+      --tabbar-h: 54px;
+      --float-h: 64px;
+    }
+    :root {
+      --bg: #F2F2F7;
+      --card: rgba(255, 255, 255, 0.72);
+      --card-solid: #FFFFFF;
+      --sep: rgba(60, 60, 67, 0.13);
+      --label: #000000;
+      --label2: rgba(60, 60, 67, 0.62);
+      --label3: rgba(60, 60, 67, 0.32);
+      --fill: rgba(118, 118, 128, 0.12);
+      --blue: #007AFF; --green: #34C759; --orange: #FF9500; --purple: #AF52DE;
+      --pink: #FF2D55; --red: #FF3B30; --teal: #30B0C7; --indigo: #5856D6;
+      --yellow: #FFCC00; --gray: #8E8E93;
+    }
+    .dark {
+      --bg: #000000;
+      --card: rgba(28, 28, 30, 0.72);
+      --card-solid: #1C1C1E;
+      --sep: rgba(84, 84, 88, 0.45);
+      --label: #FFFFFF;
+      --label2: rgba(235, 235, 245, 0.6);
+      --label3: rgba(235, 235, 245, 0.3);
+      --fill: rgba(118, 118, 128, 0.24);
+      --blue: #0A84FF; --green: #30D158; --orange: #FF9F0A; --purple: #BF5AF2;
+      --pink: #FF375F; --red: #FF453A; --teal: #40C8E0; --indigo: #5E5CE6;
+      --yellow: #FFD60A; --gray: #98989D;
+    }
+
+    html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--label);
+      -webkit-font-smoothing: antialiased;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+      overflow-x: hidden;
+      transition: background-color .3s ease, color .3s ease;
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* Цветные пятна под стеклом */
+    .blob { position: fixed; border-radius: 9999px; filter: blur(70px); opacity: .35; pointer-events: none; z-index: 0; }
+    .dark .blob { opacity: .22; }
+
+    .glass {
+      background: var(--card);
+      -webkit-backdrop-filter: saturate(180%) blur(24px);
+      backdrop-filter: saturate(180%) blur(24px);
+      border: 0.5px solid var(--sep);
+    }
+    .navbar {
+      background: color-mix(in srgb, var(--bg) 72%, transparent);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      backdrop-filter: saturate(180%) blur(20px);
+      border-bottom: 0.5px solid transparent;
+      transition: border-color .2s ease;
+    }
+    .navbar.scrolled { border-bottom-color: var(--sep); }
+    .nav-title { opacity: 0; transform: translateY(4px); transition: opacity .2s ease, transform .2s ease; }
+    .navbar.scrolled .nav-title { opacity: 1; transform: none; }
+
+    .safe-x { padding-left: max(16px, calc(var(--sal) + 8px)); padding-right: max(16px, calc(var(--sar) + 8px)); }
+    .safe-top { padding-top: var(--sat); }
+    /* Низ контента: таб-бар + плашка с остатком + индикатор «Домой» */
+    .safe-bottom { padding-bottom: calc(var(--sab) + var(--tabbar-h) + 24px); }
+    .safe-bottom.with-float { padding-bottom: calc(var(--sab) + var(--tabbar-h) + var(--float-h) + 32px); }
+
+    .section-label { font-size: 13px; text-transform: uppercase; letter-spacing: .02em; color: var(--label2); padding: 0 16px 6px; }
+    .section-foot { font-size: 13px; color: var(--label2); padding: 6px 16px 0; }
+    .sub-label { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; color: var(--label2); padding: 0 16px 6px; }
+
+    /* Заголовок шага */
+    .step-head { display: flex; align-items: center; gap: 12px; padding: 0 4px 10px; scroll-margin-top: 70px; }
+    .step-num {
+      width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center;
+      font-size: 14px; font-weight: 700; color: #fff; background: var(--blue);
+    }
+    .step-title { font-size: 20px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; }
+    .step-sub { font-size: 13px; color: var(--label2); line-height: 1.3; }
+
+    /* Строки списка в стиле Settings */
+    .row { display: flex; align-items: center; gap: 12px; padding: 10px 16px; min-height: 56px; position: relative; }
+    .row + .row::before {
+      content: ""; position: absolute; top: 0; right: 0; left: 58px; height: 0.5px; background: var(--sep);
+    }
+    .icon-sq {
+      width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
+      display: grid; place-items: center; color: #fff; font-size: 14px;
+    }
+    .money-box {
+      display: flex; align-items: baseline; gap: 4px; width: 38%; max-width: 150px; flex-shrink: 0;
+      background: var(--fill); border-radius: 10px; padding: 7px 10px; cursor: text;
+      transition: box-shadow .15s;
+    }
+    .money-box:focus-within { box-shadow: 0 0 0 2px var(--blue); }
+    .money-input {
+      background: transparent; text-align: right; font-size: 17px; width: 100%; min-width: 0;
+      color: var(--label); outline: none; border: 0; padding: 0; font-variant-numeric: tabular-nums;
+      caret-color: var(--blue);
+    }
+    .money-input::placeholder { color: var(--label3); }
+    .share { font-size: 12px; color: var(--label2); }
+
+    /* Степпер iOS */
+    .stepper { display: inline-flex; background: var(--fill); border-radius: 9px; overflow: hidden; }
+    .stepper button {
+      width: 46px; height: 32px; display: grid; place-items: center; color: var(--label); font-size: 13px;
+      transition: background-color .15s;
+    }
+    .stepper button:active { background: var(--sep); }
+    .stepper button:disabled { color: var(--label3); }
+    .stepper .divider { width: 0.5px; background: var(--sep); margin: 7px 0; }
+
+    /* Слайдер iOS */
+    input[type=range].ios {
+      -webkit-appearance: none; appearance: none; width: 100%; height: 28px; background: transparent;
+      --p: 50%; --c: var(--blue);
+    }
+    input[type=range].ios::-webkit-slider-runnable-track {
+      height: 4px; border-radius: 4px;
+      background: linear-gradient(to right, var(--c) 0 var(--p), var(--fill) var(--p) 100%);
+    }
+    input[type=range].ios::-moz-range-track { height: 4px; border-radius: 4px; background: var(--fill); }
+    input[type=range].ios::-moz-range-progress { height: 4px; border-radius: 4px; background: var(--c); }
+    input[type=range].ios::-webkit-slider-thumb {
+      -webkit-appearance: none; width: 28px; height: 28px; border-radius: 50%; margin-top: -12px;
+      background: #fff; box-shadow: 0 0.5px 4px rgba(0,0,0,.12), 0 6px 13px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.04);
+    }
+    input[type=range].ios::-moz-range-thumb {
+      width: 28px; height: 28px; border-radius: 50%; border: 0; background: #fff;
+      box-shadow: 0 0.5px 4px rgba(0,0,0,.12), 0 6px 13px rgba(0,0,0,.12);
+    }
+
+    /* Переключатель iOS */
+    .switch { position: relative; width: 51px; height: 31px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 100%; height: 100%; position: absolute; inset: 0; margin: 0; z-index: 2; cursor: pointer; }
+    .switch .track { position: absolute; inset: 0; border-radius: 31px; background: var(--fill); transition: background-color .25s; }
+    .switch .knob {
+      position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff;
+      box-shadow: 0 3px 8px rgba(0,0,0,.15), 0 3px 1px rgba(0,0,0,.06); transition: transform .25s cubic-bezier(.3,.7,.4,1);
+    }
+    .switch input:checked + .track { background: var(--green); }
+    .switch input:checked ~ .knob { transform: translateX(20px); }
+
+    /* Сегментированный контрол */
+    .segmented { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--fill); border-radius: 9px; padding: 2px; position: relative; }
+    .segmented button { position: relative; z-index: 1; font-size: 13px; font-weight: 500; height: 30px; color: var(--label); }
+    .segmented .thumb {
+      position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / 3); border-radius: 7px;
+      background: var(--card-solid); box-shadow: 0 3px 8px rgba(0,0,0,.12), 0 3px 1px rgba(0,0,0,.04);
+      transition: transform .3s cubic-bezier(.3,.7,.4,1);
+    }
+    .dark .segmented .thumb { background: #636366; }
+
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+    .bar { height: 10px; border-radius: 10px; background: var(--fill); overflow: hidden; display: flex; }
+    .bar > span { height: 100%; transition: width .5s cubic-bezier(.3,.7,.4,1); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+    .legend-item { transition: opacity .2s; }
+    .legend-item.off { opacity: .35; }
+    .tip { animation: fadeUp .35s ease both; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+    .press:active { transform: scale(.97); }
+    .press { transition: transform .12s ease; }
+    button { -webkit-user-select: none; user-select: none; }
+
+    /* Нижний таб-бар */
+    .tabbar {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 45;
+      padding-bottom: var(--sab);
+      padding-left: var(--sal); padding-right: var(--sar);
+      background: color-mix(in srgb, var(--card-solid) 97%, transparent);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      backdrop-filter: saturate(180%) blur(20px);
+      border-top: 0.5px solid var(--sep);
+    }
+    .tabbar .tab {
+      flex: 1; height: var(--tabbar-h); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+      font-size: 11px; font-weight: 500; color: var(--gray); transition: color .2s;
+    }
+    .tabbar .tab i { font-size: 21px; }
+    .tabbar .tab[aria-selected="true"] { color: var(--blue); }
+    .tab-panel[hidden] { display: none; }
+    .tab-panel { animation: fadeUp .3s ease both; }
+
+    /* Плавающая плашка с остатком (над таб-баром) */
+    .float-bar {
+      position: fixed; left: 50%; z-index: 40;
+      bottom: calc(var(--sab) + var(--tabbar-h) + 12px);
+      min-height: var(--float-h);
+      width: min(calc(100% - 32px - var(--sal) - var(--sar)), 544px);
+      transform: translate(-50%, 140%); opacity: 0;
+      transition: transform .35s cubic-bezier(.3,.7,.4,1), opacity .25s ease;
+      box-shadow: 0 10px 30px rgba(0,0,0,.18);
+      background: var(--card-solid);
+    }
+    .float-bar.show { transform: translate(-50%, 0); opacity: 1; }
+
+    /* Action sheet */
+    .sheet-bg { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.35); opacity: 0; pointer-events: none; transition: opacity .25s; }
+    .sheet-bg.open { opacity: 1; pointer-events: auto; }
+    .sheet {
+      position: fixed; left: 50%; z-index: 51; width: min(calc(100% - 16px - var(--sal) - var(--sar)), 480px);
+      bottom: calc(var(--sab) + 8px);
+      transform: translate(-50%, 120%); transition: transform .3s cubic-bezier(.3,.7,.4,1);
+    }
+    .sheet.open { transform: translate(-50%, 0); }
+    .sheet-group { background: color-mix(in srgb, var(--card-solid) 92%, transparent); -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); border-radius: 14px; overflow: hidden; }
+    .sheet-group button { display: block; width: 100%; padding: 17px; font-size: 18px; text-align: center; color: var(--blue); }
+    .sheet-group button + button { border-top: 0.5px solid var(--sep); }
+    .sheet-group button:active { background: var(--fill); }
+
+    /* Открыта клавиатура — прячем нижние панели, чтобы не перекрывали поле ввода */
+    body.kb .tabbar, body.kb .float-bar { opacity: 0; pointer-events: none; transform: translate(-50%, 140%); }
+    body.kb .tabbar { transform: translateY(100%); }
+
+    /* Узкие iPhone (SE, mini) */
+    @media (max-width: 375px) {
+      .big-title { font-size: 30px !important; }
+      #remainder { font-size: 34px !important; }
+      .money-box { width: 40%; }
+    }
+
+    /* Альбомная ориентация iPhone: невысокий экран */
+    @media (orientation: landscape) and (max-height: 500px) {
+      :root { --tabbar-h: 44px; --float-h: 48px; }
+      .tabbar .tab { flex-direction: row; gap: 8px; font-size: 13px; }
+      .tabbar .tab i { font-size: 18px; }
+      .float-bar { padding-top: 6px !important; padding-bottom: 6px !important; }
+      .float-bar #floatLabel { display: inline !important; margin-right: 6px; }
+      .float-bar #floatValue { display: inline !important; }
+      .big-title { font-size: 28px !important; }
+      .page-intro { margin-bottom: 12px !important; }
+    }
+  </style>
+</head>
+
+<body class="min-h-screen">
+  <!-- Декоративный фон -->
+  <div class="blob" style="width:320px;height:320px;top:-80px;left:-100px;background:var(--blue)"></div>
+  <div class="blob" style="width:280px;height:280px;top:240px;right:-120px;background:var(--purple)"></div>
+  <div class="blob" style="width:260px;height:260px;bottom:-60px;left:-60px;background:var(--green)"></div>
+
+  <!-- Навбар -->
+  <header id="navbar" class="navbar fixed top-0 inset-x-0 z-30 safe-top">
+    <div class="safe-x h-11 flex items-center justify-between max-w-xl mx-auto">
+      <button id="resetBtn" class="text-[17px] press" style="color:var(--blue)">Сбросить</button>
+      <div class="nav-title text-[17px] font-semibold" id="navTitle">Данные</div>
+      <button id="themeBtn" class="w-9 h-9 rounded-full grid place-items-center press" style="background:var(--fill);color:var(--blue)" aria-label="Сменить тему">
+        <i id="themeIcon" class="fa-solid fa-moon"></i>
+      </button>
+    </div>
+  </header>
+
+  <main id="main" class="relative z-10 safe-x safe-bottom max-w-xl mx-auto" style="padding-top: calc(var(--sat) + 52px);">
+    <!-- ================= Вкладка 1: Данные ================= -->
+    <div class="tab-panel" id="panel-input" role="tabpanel" aria-labelledby="tab-input">
+      <div class="page-intro px-1 mb-5">
+        <div class="text-[13px] font-medium uppercase tracking-wide month-label" style="color:var(--label2)"></div>
+        <h1 class="big-title text-[34px] font-bold leading-tight tracking-tight">Данные</h1>
+        <p class="text-[15px] mt-1" style="color:var(--label2)">
+          Заполните 4 шага — суммы в гривнах (₴) за месяц. Результат смотрите на вкладке «График».
+        </p>
+      </div>
+
+    <!-- Шаг 1: Доходы -->
+    <div class="step-head" id="step1">
+      <span class="step-num">1</span>
+      <div><div class="step-title">Доходы</div><div class="step-sub">Сколько вы получаете за месяц «на руки»</div></div>
+    </div>
+    <section class="glass rounded-3xl mb-2 overflow-hidden shadow-sm" id="groupIncome"></section>
+    <div class="section-foot mb-8">Итого доход: <b id="incomeTotal" class="tabular">0 ₴</b></div>
+
+    <!-- Шаг 2: Семья -->
+    <div class="step-head" id="step2">
+      <span class="step-num">2</span>
+      <div><div class="step-title">Сколько вас</div><div class="step-sub">Нужно, чтобы посчитать траты на одного человека</div></div>
+    </div>
+    <section class="glass rounded-3xl mb-8 overflow-hidden shadow-sm">
+      <div class="row">
+        <div class="icon-sq" style="background:var(--indigo)"><i class="fa-solid fa-people-roof"></i></div>
+        <div class="flex-1">
+          <div class="text-[17px]">Человек в семье</div>
+          <div class="share" id="peopleHint">в семье</div>
+        </div>
+        <div class="text-[17px] font-semibold tabular w-6 text-center" id="peopleVal">1</div>
+        <div class="stepper">
+          <button id="peopleMinus" aria-label="Меньше"><i class="fa-solid fa-minus"></i></button>
+          <div class="divider"></div>
+          <button id="peoplePlus" aria-label="Больше"><i class="fa-solid fa-plus"></i></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Шаг 3: Расходы -->
+    <div class="step-head" id="step3">
+      <span class="step-num">3</span>
+      <div><div class="step-title">Расходы</div><div class="step-sub">Сколько уходит за месяц. Не тратите — оставьте пустым</div></div>
+    </div>
+    <div class="sub-label"><span>Обязательные</span><span class="tabular" id="sub-groupMandatory">0 ₴</span></div>
+    <section class="glass rounded-3xl mb-4 overflow-hidden shadow-sm" id="groupMandatory"></section>
+
+    <div class="sub-label"><span>Базовые</span><span class="tabular" id="sub-groupBasic">0 ₴</span></div>
+    <section class="glass rounded-3xl mb-4 overflow-hidden shadow-sm" id="groupBasic"></section>
+
+    <div class="sub-label"><span>Личные</span><span class="tabular" id="sub-groupPersonal">0 ₴</span></div>
+    <section class="glass rounded-3xl mb-2 overflow-hidden shadow-sm" id="groupPersonal"></section>
+    <div class="section-foot mb-8">Итого расходы: <b id="expensesTotal" class="tabular">0 ₴</b></div>
+
+    <!-- Шаг 4: Сбережения -->
+    <div class="step-head" id="step4">
+      <span class="step-num">4</span>
+      <div><div class="step-title">Сбережения</div><div class="step-sub">Какую часть дохода откладывать сразу</div></div>
+    </div>
+    <section class="glass rounded-3xl mb-2 overflow-hidden shadow-sm">
+      <div class="px-4 pt-3 pb-2">
+        <div class="flex items-center gap-3">
+          <div class="icon-sq" style="background:var(--teal)"><i class="fa-solid fa-piggy-bank"></i></div>
+          <div class="flex-1">
+            <div class="text-[17px]">Копить</div>
+            <div class="share">Деньги на цели и будущее</div>
+          </div>
+          <div class="text-right">
+            <div class="text-[17px] font-semibold tabular" id="savingsPctLabel">10%</div>
+            <div class="share tabular" id="savingsAmount">0 ₴</div>
+          </div>
+        </div>
+        <input type="range" id="savingsPct" class="ios mt-2" min="0" max="30" step="1" style="--c:var(--teal)" aria-label="Процент сбережений" />
+        <div class="flex justify-between text-[11px] -mt-0.5" style="color:var(--label3)"><span>0%</span><span>15%</span><span>30%</span></div>
+      </div>
+      <div class="row" style="padding-top:12px">
+        <div class="icon-sq" style="background:var(--yellow)"><i class="fa-solid fa-umbrella"></i></div>
+        <div class="flex-1">
+          <div class="text-[17px]">Резерв на непредвиденное</div>
+          <div class="share">Ремонт, лекарства, штрафы</div>
+        </div>
+        <label class="switch" aria-label="Резерв на непредвиденное">
+          <input type="checkbox" id="reserveOn" />
+          <span class="track"></span><span class="knob"></span>
+        </label>
+      </div>
+      <div class="px-4 pb-3" id="reserveBox">
+        <div class="flex items-center justify-between">
+          <span class="text-[15px]" style="color:var(--label2)">Доля от дохода</span>
+          <span class="text-right">
+            <span class="text-[15px] font-semibold tabular" id="reservePctLabel">5%</span>
+            <span class="share tabular ml-1" id="reserveAmount">0 ₴</span>
+          </span>
+        </div>
+        <input type="range" id="reservePct" class="ios mt-1" min="1" max="15" step="1" style="--c:var(--yellow)" aria-label="Процент резерва" />
+      </div>
+    </section>
+    <div class="section-foot mb-10">Сбережения и резерв считаются от дохода и откладываются первыми — «заплати сначала себе».</div>
+
+    <!-- Оформление -->
+    <div class="section-label">Оформление</div>
+    <section class="glass rounded-3xl p-3 mb-6 shadow-sm">
+      <div class="segmented" id="themeSeg">
+        <div class="thumb"></div>
+        <button data-mode="auto">Авто</button>
+        <button data-mode="light">Светлая</button>
+        <button data-mode="dark">Тёмная</button>
+      </div>
+    </section>
+
+    <p class="text-center text-[12px] mb-2" style="color:var(--label3)">
+      <i class="fa-solid fa-lock mr-1"></i>Данные хранятся только на этом устройстве
+    </p>
+    </div>
+
+    <!-- ================= Вкладка 2: График ================= -->
+    <div class="tab-panel" id="panel-chart" role="tabpanel" aria-labelledby="tab-chart" hidden>
+      <div class="page-intro px-1 mb-5">
+        <div class="text-[13px] font-medium uppercase tracking-wide month-label" style="color:var(--label2)"></div>
+        <h1 class="big-title text-[34px] font-bold leading-tight tracking-tight">График</h1>
+      </div>
+
+    <!-- Итог -->
+    <section id="summaryCard" class="glass rounded-3xl p-5 mb-6 shadow-sm">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <div class="text-[13px]" style="color:var(--label2)">Останется в конце месяца</div>
+          <div id="remainder" class="text-[38px] font-bold tracking-tight tabular leading-tight">0 ₴</div>
+        </div>
+        <span id="statusPill" class="pill mt-1"><i class="fa-solid fa-circle-check"></i><span>—</span></span>
+      </div>
+      <p id="statusText" class="text-[14px] mt-1" style="color:var(--label2)"></p>
+
+      <div class="text-[12px] mt-4 mb-1.5 flex justify-between tabular" style="color:var(--label2)">
+        <span>Куда уходит доход</span><span id="usageRight">0 ₴</span>
+      </div>
+      <div class="bar" id="usageBar"></div>
+      <div id="usageLegend" class="flex flex-wrap gap-x-3 gap-y-1 text-[12px] mt-2 tabular" style="color:var(--label2)"></div>
+
+      <div class="grid grid-cols-2 gap-2.5 mt-4">
+        <div class="rounded-2xl p-3" style="background:var(--fill)">
+          <div class="text-[12px]" style="color:var(--label2)"><i class="fa-solid fa-arrow-down mr-1" style="color:var(--green)"></i>Доход</div>
+          <div id="statIncome" class="text-[17px] font-semibold tabular">0 ₴</div>
+        </div>
+        <div class="rounded-2xl p-3" style="background:var(--fill)">
+          <div class="text-[12px]" style="color:var(--label2)"><i class="fa-solid fa-arrow-up mr-1" style="color:var(--red)"></i>Расходы</div>
+          <div id="statExpenses" class="text-[17px] font-semibold tabular">0 ₴</div>
+        </div>
+        <div class="rounded-2xl p-3" style="background:var(--fill)">
+          <div class="text-[12px]" style="color:var(--label2)"><i class="fa-solid fa-piggy-bank mr-1" style="color:var(--teal)"></i>Откладываете</div>
+          <div id="statSavings" class="text-[17px] font-semibold tabular">0 ₴</div>
+        </div>
+        <div class="rounded-2xl p-3" style="background:var(--fill)">
+          <div class="text-[12px]" style="color:var(--label2)"><i class="fa-solid fa-user mr-1" style="color:var(--blue)"></i>Расходы на человека</div>
+          <div id="statPerPerson" class="text-[17px] font-semibold tabular">0 ₴</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="section-label">Структура бюджета</div>
+    <section id="chartCard" class="glass rounded-3xl p-5 mb-6 shadow-sm">
+      <div class="relative mx-auto" style="max-width:260px;aspect-ratio:1">
+        <canvas id="donut"></canvas>
+        <div class="absolute inset-0 grid place-items-center pointer-events-none">
+          <div class="text-center">
+            <div id="centerLabel" class="text-[13px]" style="color:var(--label2)">Распределено</div>
+            <div id="centerValue" class="text-[24px] font-bold tabular tracking-tight">0 ₴</div>
+            <div id="centerSub" class="text-[13px] tabular" style="color:var(--label2)">0%</div>
+          </div>
+        </div>
+      </div>
+      <div id="legend" class="grid grid-cols-2 gap-x-4 gap-y-2.5 mt-5"></div>
+    </section>
+
+    <p class="section-foot -mt-4 mb-6">Нажмите на категорию, чтобы скрыть её на диаграмме.</p>
+
+    <!-- Советы -->
+    <div class="section-label flex items-center gap-1.5"><i class="fa-solid fa-wand-magic-sparkles"></i> Советы для вас</div>
+    <section id="tips" class="glass rounded-3xl mb-8 shadow-sm overflow-hidden"></section>
+
+      <button id="editBtn" class="w-full glass rounded-2xl py-3.5 mb-4 text-[17px] font-medium press" style="color:var(--blue)">
+        <i class="fa-solid fa-pen-to-square mr-1.5"></i>Изменить данные
+      </button>
+    </div>
+  </main>
+
+  <!-- Плавающая плашка с остатком (на вкладке «Данные») -->
+  <button id="floatBar" class="float-bar glass rounded-2xl px-4 py-3 flex items-center gap-3 text-left" aria-label="Открыть график">
+    <span id="floatDot" class="dot" style="width:10px;height:10px"></span>
+    <span class="flex-1 min-w-0">
+      <span class="block text-[12px]" style="color:var(--label2)" id="floatLabel">Останется</span>
+      <span class="block text-[17px] font-semibold tabular" id="floatValue">0 ₴</span>
+    </span>
+    <span class="text-[14px] font-medium" style="color:var(--blue)">График <i class="fa-solid fa-chevron-right text-[11px]"></i></span>
+  </button>
+
+  <!-- Таб-бар -->
+  <nav class="tabbar" role="tablist" aria-label="Разделы">
+    <div class="max-w-xl mx-auto flex">
+      <button class="tab" id="tab-input" role="tab" data-tab="input" aria-controls="panel-input" aria-selected="true">
+        <i class="fa-solid fa-pen-to-square"></i><span>Данные</span>
+      </button>
+      <button class="tab" id="tab-chart" role="tab" data-tab="chart" aria-controls="panel-chart" aria-selected="false">
+        <i class="fa-solid fa-chart-pie"></i><span>График</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Action sheet сброса -->
+  <div id="sheetBg" class="sheet-bg"></div>
+  <div id="sheet" class="sheet" role="dialog" aria-label="Сброс данных" aria-hidden="true">
+    <div class="sheet-group mb-2">
+      <div class="text-center text-[13px] px-4 py-3" style="color:var(--label2);border-bottom:0.5px solid var(--sep)">Что сделать с введёнными данными?</div>
+      <button id="sheetClear" style="color:var(--red)">Очистить все поля</button>
+      <button id="sheetExample">Заполнить примером</button>
+    </div>
+    <div class="sheet-group">
+      <button id="sheetCancel" class="font-semibold">Отмена</button>
+    </div>
+  </div>
+
+  <script>
+    'use strict';
+
+    /* ---------- Конфигурация ---------- */
+    const STORAGE_KEY = 'budget.uah.v1';
+    const LEGACY_KEY = 'budget.v1'; // старая версия с рублями
+    const CURRENCY = '₴';
+
+    const INCOME_FIELDS = [
+      { id: 'salary',   label: 'Зарплата', sub: 'Основная работа',     icon: 'fa-briefcase',   color: 'green' },
+      { id: 'freelance',label: 'Фриланс',  sub: 'Подработки, проекты', icon: 'fa-laptop-code', color: 'blue' },
+    ];
+
+    const EXPENSES = [
+      { id: 'rent',      label: 'Аренда жилья',          short: 'Аренда',      hint: 'Аренда или ипотека',        icon: 'fa-house',           color: 'blue',   group: 'groupMandatory' },
+      { id: 'utilities', label: 'Коммуналка + Интернет', short: 'Коммуналка',  hint: 'Свет, газ, вода, связь',    icon: 'fa-bolt',            color: 'indigo', group: 'groupMandatory' },
+      { id: 'food',      label: 'Продукты',              short: 'Продукты',    hint: 'Еда и бытовая химия',       icon: 'fa-basket-shopping', color: 'green',  group: 'groupBasic' },
+      { id: 'transport', label: 'Транспорт / Топливо',   short: 'Транспорт',   hint: 'Проезд, такси, бензин',     icon: 'fa-car-side',        color: 'orange', group: 'groupBasic' },
+      { id: 'health',    label: 'Здоровье / Уход',       short: 'Здоровье',    hint: 'Аптека, врачи, косметика',  icon: 'fa-heart-pulse',     color: 'pink',   group: 'groupPersonal' },
+      { id: 'fun',       label: 'Развлечения',           short: 'Развлечения', hint: 'Кафе, кино, подписки',      icon: 'fa-film',            color: 'purple', group: 'groupPersonal' },
+    ];
+    const MONEY_KEYS = [...INCOME_FIELDS, ...EXPENSES].map(f => f.id);
+
+    // Пример бюджета в гривнах
+    const DEFAULTS = {
+      salary: 35000, freelance: 8000, people: 2,
+      rent: 12000, utilities: 3500, food: 10000, transport: 2500, health: 1500, fun: 1200,
+      savingsPct: 10, reserveOn: true, reservePct: 5, theme: 'auto', tab: 'input',
+    };
+    // Значения-примеры старой рублёвой версии (чтобы не переносить их как «гривны»)
+    const LEGACY_DEFAULTS = { salary: 120000, freelance: 20000, rent: 45000, utilities: 7000, food: 30000, transport: 8000, health: 5000, fun: 6000 };
+
+    const LIMITS = { people: [1, 12], savingsPct: [0, 30], reservePct: [1, 15] };
+    const MAX_MONEY = 999999999;
+
+    /* ---------- Состояние ---------- */
+    const clamp = (v, [lo, hi], d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+
+    function sanitize(s) {
+      const out = { ...DEFAULTS, ...s };
+      MONEY_KEYS.forEach(k => { const v = Math.round(Number(out[k])); out[k] = Number.isFinite(v) ? Math.min(MAX_MONEY, Math.max(0, v)) : 0; });
+      Object.keys(LIMITS).forEach(k => { out[k] = clamp(out[k], LIMITS[k], DEFAULTS[k]); });
+      out.reserveOn = !!out.reserveOn;
+      if (!['auto', 'light', 'dark'].includes(out.theme)) out.theme = 'auto';
+      if (!['input', 'chart'].includes(out.tab)) out.tab = 'input';
+      return out;
+    }
+
+    function load() {
+      try {
+        let saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+        if (!saved) {
+          const legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null');
+          if (legacy) {
+            // Если пользователь не менял рублёвый пример — берём гривневый пример, иначе переносим его цифры
+            const untouched = Object.keys(LEGACY_DEFAULTS).every(k => (legacy[k] ?? LEGACY_DEFAULTS[k]) === LEGACY_DEFAULTS[k]);
+            saved = untouched ? { theme: legacy.theme } : legacy;
+          }
+        }
+        return sanitize(saved || {});
+      } catch { return { ...DEFAULTS }; }
+    }
+    let state = load();
+
+    let saveTimer;
+    function save() {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+      }, 150);
+    }
+
+    /* ---------- Утилиты ---------- */
+    const $ = (id) => document.getElementById(id);
+    const css = (name) => getComputedStyle(document.documentElement).getPropertyValue('--' + name).trim();
+    const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
+    const money = (n) => nf.format(Math.round(n) || 0) + ' ' + CURRENCY;
+    const pct = (part, whole) => whole > 0 ? (part / whole) * 100 : 0;
+    const pctStr = (v) => (v < 10 && v > 0 ? String(+v.toFixed(1)).replace('.', ',') : Math.round(v)) + '%';
+    const groupDigits = (raw) => raw.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
+    function plural(n, forms) {
+      const a = Math.abs(n) % 100, b = a % 10;
+      if (a > 10 && a < 20) return forms[2];
+      if (b > 1 && b < 5) return forms[1];
+      if (b === 1) return forms[0];
+      return forms[2];
+    }
+
+    /* ---------- Рендер полей ---------- */
+    function moneyRow(f) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = `
+        <div class="icon-sq" style="background:var(--${f.color})"><i class="fa-solid ${f.icon}"></i></div>
+        <label for="in-${f.id}" class="flex-1 min-w-0">
+          <div class="text-[16px] leading-tight">${f.label}</div>
+          <div class="share tabular" id="share-${f.id}">${f.sub || f.hint || ''}</div>
+        </label>
+        <label class="money-box" for="in-${f.id}">
+          <input id="in-${f.id}" class="money-input" type="text" inputmode="numeric" autocomplete="off" placeholder="0" enterkeyhint="next" aria-label="${f.label}, ${CURRENCY} в месяц" />
+          <span class="text-[17px]" style="color:var(--label2)">${CURRENCY}</span>
+        </label>`;
+      const input = row.querySelector('input');
+      input.addEventListener('input', onMoneyInput);
+      input.addEventListener('focus', () => { document.body.classList.add('kb'); setTimeout(() => input.select(), 0); });
+      input.addEventListener('blur', () => document.body.classList.remove('kb'));
+      return row;
+    }
+
+    function syncInputs() {
+      MONEY_KEYS.forEach(k => { $('in-' + k).value = state[k] ? groupDigits(String(state[k])) : ''; });
+      $('savingsPct').value = state.savingsPct;
+      $('reservePct').value = state.reservePct;
+      $('reserveOn').checked = state.reserveOn;
+    }
+
+    function onMoneyInput(e) {
+      const el = e.target;
+      const pos = el.selectionStart ?? el.value.length;
+      const digitsBefore = el.value.slice(0, pos).replace(/\D/g, '').length;
+      const raw = el.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 9);
+      el.value = groupDigits(raw);
+      // Восстанавливаем позицию курсора после форматирования
+      let i = 0, d = 0;
+      while (i < el.value.length && d < digitsBefore) { if (/\d/.test(el.value[i])) d++; i++; }
+      try { el.setSelectionRange(i, i); } catch {}
+      state[el.id.slice(3)] = Number(raw) || 0;
+      update();
+    }
+
+    INCOME_FIELDS.forEach(f => $('groupIncome').appendChild(moneyRow(f)));
+    EXPENSES.forEach(f => $(f.group).appendChild(moneyRow(f)));
+
+    // Переход «Далее» по клавиатуре
+    const allInputs = [...document.querySelectorAll('.money-input')];
+    allInputs.forEach((el, i) => el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); if (allInputs[i + 1]) allInputs[i + 1].focus(); else el.blur(); }
+    }));
+
+    /* ---------- Степпер ---------- */
+    function setPeople(n) {
+      state.people = clamp(n, LIMITS.people, 1);
+      update();
+    }
+    $('peopleMinus').addEventListener('click', () => setPeople(state.people - 1));
+    $('peoplePlus').addEventListener('click', () => setPeople(state.people + 1));
+
+    /* ---------- Слайдеры и переключатель ---------- */
+    function paintRange(el) {
+      const p = ((el.value - el.min) / (el.max - el.min)) * 100;
+      el.style.setProperty('--p', p + '%');
+    }
+    $('savingsPct').addEventListener('input', (e) => { state.savingsPct = +e.target.value; update(); });
+    $('reservePct').addEventListener('input', (e) => { state.reservePct = +e.target.value; update(); });
+    $('reserveOn').addEventListener('change', (e) => { state.reserveOn = e.target.checked; update(); });
+
+    /* ---------- Тема ---------- */
+    const mql = matchMedia('(prefers-color-scheme: dark)');
+    function applyTheme() {
+      const dark = state.theme === 'dark' || (state.theme === 'auto' && mql.matches);
+      document.documentElement.classList.toggle('dark', dark);
+      $('themeIcon').className = 'fa-solid ' + (dark ? 'fa-sun' : 'fa-moon');
+      $('themeColorMeta').setAttribute('content', dark ? '#000000' : '#F2F2F7');
+      const idx = ['auto', 'light', 'dark'].indexOf(state.theme);
+      document.querySelector('#themeSeg .thumb').style.transform = `translateX(${idx * 100}%)`;
+      if (chart) { styleChart(); chart.update('none'); }
+    }
+    $('themeBtn').addEventListener('click', () => {
+      const dark = document.documentElement.classList.contains('dark');
+      state.theme = dark ? 'light' : 'dark';
+      applyTheme(); save();
+    });
+    document.querySelectorAll('#themeSeg button').forEach(b => b.addEventListener('click', () => {
+      state.theme = b.dataset.mode; applyTheme(); save();
+    }));
+    mql.addEventListener?.('change', () => state.theme === 'auto' && applyTheme());
+
+    /* ---------- Сброс (action sheet) ---------- */
+    function openSheet(open) {
+      $('sheet').classList.toggle('open', open);
+      $('sheetBg').classList.toggle('open', open);
+      $('sheet').setAttribute('aria-hidden', String(!open));
+    }
+    function resetTo(values) {
+      state = sanitize({ ...values, theme: state.theme, tab: state.tab });
+      hidden.clear();
+      syncInputs();
+      update();
+      openSheet(false);
+    }
+    $('resetBtn').addEventListener('click', () => openSheet(true));
+    $('sheetBg').addEventListener('click', () => openSheet(false));
+    $('sheetCancel').addEventListener('click', () => openSheet(false));
+    $('sheetExample').addEventListener('click', () => resetTo(DEFAULTS));
+    $('sheetClear').addEventListener('click', () => resetTo({ ...DEFAULTS, ...Object.fromEntries(MONEY_KEYS.map(k => [k, 0])), people: 1 }));
+
+    /* ---------- Навбар ---------- */
+    addEventListener('scroll', () => $('navbar').classList.toggle('scrolled', scrollY > 40), { passive: true });
+
+    /* ---------- Вкладки ---------- */
+    function setTab(tab, { scroll = true } = {}) {
+      state.tab = tab;
+      document.querySelectorAll('.tabbar .tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+      $('panel-input').hidden = tab !== 'input';
+      $('panel-chart').hidden = tab !== 'chart';
+      $('navTitle').textContent = tab === 'chart' ? 'График' : 'Данные';
+      $('floatBar').classList.toggle('show', tab === 'input');
+      $('main').classList.toggle('with-float', tab === 'input');
+      if (scroll) window.scrollTo({ top: 0, behavior: 'instant' });
+      // Canvas был скрыт — пересчитываем размер и проигрываем анимацию
+      if (tab === 'chart' && chart) { chart.resize(); chart.reset(); chart.update(); }
+      save();
+    }
+    document.querySelectorAll('.tabbar .tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
+    $('floatBar').addEventListener('click', () => setTab('chart'));
+    $('editBtn').addEventListener('click', () => setTab('input'));
+
+    /* ---------- Диаграмма ---------- */
+    let chart = null;
+    const hidden = new Set();
+    let segments = [];
+
+    function styleChart() {
+      chart.data.datasets[0].backgroundColor = segments.map(s => css(s.color));
+      chart.data.datasets[0].borderColor = css('card-solid');
+      chart.options.plugins.tooltip.backgroundColor = document.documentElement.classList.contains('dark') ? 'rgba(44,44,46,.95)' : 'rgba(255,255,255,.95)';
+      chart.options.plugins.tooltip.titleColor = css('label');
+      chart.options.plugins.tooltip.bodyColor = css('label2');
+    }
+
+    function initChart() {
+      if (typeof Chart === 'undefined') return;
+      chart = new Chart($('donut'), {
+        type: 'doughnut',
+        data: { labels: [], datasets: [{ data: [], borderWidth: 3, borderRadius: 6, hoverOffset: 8, spacing: 1 }] },
+        options: {
+          cutout: '72%',
+          responsive: true,
+          maintainAspectRatio: true,
+          layout: { padding: 8 },
+          animation: { duration: 450, easing: 'easeOutCubic' },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              padding: 10, cornerRadius: 12, displayColors: true, boxPadding: 4,
+              titleFont: { family: '-apple-system, SF Pro Text', weight: '600', size: 13 },
+              bodyFont: { family: '-apple-system, SF Pro Text', size: 13 },
+              callbacks: { label: (ctx) => ` ${money(ctx.raw)} · ${pctStr(pct(ctx.raw, lastCalc.income || lastCalc.allocated))}` },
+            },
+          },
+          onHover: (_, els) => showCenter(els.length ? segments[els[0].index] : null),
+        },
+      });
+      $('donut').addEventListener('mouseleave', () => showCenter(null));
+      $('donut').addEventListener('touchend', () => setTimeout(() => showCenter(null), 1800));
+      styleChart();
+    }
+
+    function showCenter(seg) {
+      const c = lastCalc;
+      if (seg) {
+        $('centerLabel').textContent = seg.label;
+        $('centerValue').textContent = money(seg.value);
+        $('centerSub').textContent = pctStr(pct(seg.value, c.income)) + ' дохода';
+        $('centerValue').style.color = css(seg.color);
+      } else if (c.income <= 0 && c.allocated <= 0) {
+        $('centerLabel').textContent = 'Пока пусто';
+        $('centerValue').textContent = money(0);
+        $('centerSub').textContent = 'введите доход';
+        $('centerValue').style.color = '';
+      } else {
+        $('centerLabel').textContent = c.remainder < 0 ? 'Не хватает' : 'Распределено';
+        $('centerValue').textContent = money(c.remainder < 0 ? -c.remainder : c.allocated);
+        $('centerSub').textContent = c.remainder < 0 ? 'дефицит' : pctStr(pct(c.allocated, c.income)) + ' дохода';
+        $('centerValue').style.color = c.remainder < 0 ? css('red') : '';
+      }
+    }
+
+    function renderLegend() {
+      $('legend').innerHTML = segments.map((s, i) => `
+        <button class="legend-item flex items-center gap-2 text-left min-w-0 ${hidden.has(s.key) ? 'off' : ''}" data-key="${s.key}" data-i="${i}">
+          <span class="w-2.5 h-2.5 rounded-full flex-shrink-0" style="background:var(--${s.color})"></span>
+          <span class="flex-1 min-w-0">
+            <span class="block text-[13px] truncate">${s.label}</span>
+            <span class="block text-[12px] tabular" style="color:var(--label2)">${money(s.value)}</span>
+          </span>
+        </button>`).join('');
+      $('legend').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+        const s = segments[+b.dataset.i];
+        hidden.has(s.key) ? hidden.delete(s.key) : hidden.add(s.key);
+        b.classList.toggle('off');
+        if (chart) { chart.toggleDataVisibility(+b.dataset.i); chart.update(); }
+      }));
+    }
+
+    /* ---------- Расчёт ---------- */
+    let lastCalc = {};
+
+    function calc(s = state) {
+      const income = (s.salary || 0) + (s.freelance || 0);
+      const exp = Object.fromEntries(EXPENSES.map(f => [f.id, s[f.id] || 0]));
+      const expenses = Object.values(exp).reduce((a, b) => a + b, 0);
+      const savings = income * s.savingsPct / 100;
+      const reserve = s.reserveOn ? income * s.reservePct / 100 : 0;
+      const allocated = expenses + savings + reserve;
+      const remainder = income - allocated;
+      return { income, exp, expenses, savings, reserve, allocated, remainder, people: s.people, savingsPct: s.savingsPct };
+    }
+
+    function getStatus(c) {
+      const I = c.income;
+      if (I <= 0) return { key: 'none', status: 'Нет данных', color: 'gray', icon: 'fa-circle-question', text: 'Начните с шага 1 — укажите доход.' };
+      if (c.remainder < 0) return { key: 'deficit', status: 'Дефицит', color: 'red', icon: 'fa-circle-exclamation',
+        text: `Не хватает ${money(-c.remainder)}. Уменьшите расходы или процент сбережений.` };
+      if (c.remainder <= I * 0.05) return { key: 'balance', status: 'Баланс', color: 'orange', icon: 'fa-scale-balanced',
+        text: 'Хватает впритык — свободных денег почти не остаётся.' };
+      return { key: 'surplus', status: 'Профицит', color: 'green', icon: 'fa-circle-check',
+        text: `Всё оплачено и отложено, свободными остаётся ${pctStr(pct(c.remainder, I))} дохода.` };
+    }
+
+    /* ---------- Умные советы ---------- */
+    function buildTips(c) {
+      const t = [];
+      const I = c.income;
+      if (I <= 0) {
+        return [{ id: 'no-income', p: 100, icon: 'fa-wallet', color: 'blue', title: 'Укажите доход',
+          text: 'Введите зарплату или доход с фриланса в шаге 1 — и мы рассчитаем бюджет и подскажем, где можно сэкономить.' }];
+      }
+      const share = (k) => c.exp[k] / I;
+      const flex = ['food', 'transport', 'health', 'fun'].map(k => EXPENSES.find(e => e.id === k))
+        .sort((a, b) => c.exp[b.id] - c.exp[a.id])[0];
+
+      if (c.remainder < 0) {
+        t.push({ id: 'deficit', p: 100, icon: 'fa-triangle-exclamation', color: 'red', title: `Дефицит ${money(-c.remainder)}`,
+          text: `Расходы больше дохода. Начните с самой крупной гибкой статьи — «${flex.short}» (${money(c.exp[flex.id])}): минус 15% дадут ${money(c.exp[flex.id] * 0.15)}.` });
+      }
+      if (share('rent') > 0.45) {
+        const target = I * 0.35;
+        t.push({ id: 'rent-high', p: 90, icon: 'fa-house-crack', color: 'blue', title: `Аренда — ${pctStr(share('rent') * 100)} дохода`,
+          text: `Безопасно — 30–35%. Переезд, соседи или пересмотр договора до ${money(target)} освободят ${money(c.exp.rent - target)} в месяц.` });
+      } else if ((c.exp.rent + c.exp.utilities) / I > 0.5) {
+        t.push({ id: 'housing-high', p: 75, icon: 'fa-house', color: 'blue', title: 'Жильё больше половины дохода',
+          text: `Аренда и коммуналка вместе — ${pctStr((c.exp.rent + c.exp.utilities) / I * 100)}. Проверьте тарифы на свет, газ и интернет — обычно это самая быстрая экономия.` });
+      }
+      if (share('fun') > 0.10) {
+        t.push({ id: 'fun-high', p: 70, icon: 'fa-film', color: 'purple', title: 'Проверьте подписки',
+          text: `Развлечения — ${pctStr(share('fun') * 100)} дохода. Отключите ненужные подписки и дубли: минус 30% — это ${money(c.exp.fun * 0.3)} в месяц или ${money(c.exp.fun * 0.3 * 12)} в год.` });
+      }
+      if (share('food') > 0.25) {
+        t.push({ id: 'food-high', p: 65, icon: 'fa-basket-shopping', color: 'green', title: `Продукты — ${pctStr(share('food') * 100)} дохода`,
+          text: `Около ${money(c.exp.food / c.people)} на человека. Меню на неделю, список покупок и акции в супермаркетах обычно экономят 10–15% — до ${money(c.exp.food * 0.15)}.` });
+      }
+      if (share('transport') > 0.15) {
+        t.push({ id: 'transport-high', p: 60, icon: 'fa-car-side', color: 'orange', title: 'Много уходит на транспорт',
+          text: `${pctStr(share('transport') * 100)} дохода. Проездной, каршеринг вместо своей машины или топливные карты АЗС с бонусами помогут снизить нагрузку.` });
+      }
+      if (!c.reserve) {
+        t.push({ id: 'no-reserve', p: 58, icon: 'fa-umbrella', color: 'yellow', title: 'Нет резерва на непредвиденное',
+          text: `Включите резерв хотя бы 3% (${money(I * 0.03)} в месяц) — внезапный ремонт или лечение не придётся закрывать кредиткой.` });
+      }
+      if (c.savingsPct < 10 && c.remainder >= 0) {
+        const add = I * (10 - c.savingsPct) / 100;
+        t.push({ id: 'save-more', p: 55, icon: 'fa-piggy-bank', color: 'teal', title: 'Откладывайте от 10%',
+          text: `Поднимите сбережения до 10% — это +${money(add)} в месяц и ${money(I * 0.1 * 12)} за год.` });
+      }
+      if (share('utilities') > 0.10) {
+        t.push({ id: 'utilities-high', p: 50, icon: 'fa-bolt', color: 'indigo', title: 'Коммуналка дороже нормы',
+          text: `${pctStr(share('utilities') * 100)} дохода. Двухзонный счётчик, LED-лампы и смена тарифа интернета обычно дают 10–20% экономии.` });
+      }
+      if (share('health') > 0.12) {
+        t.push({ id: 'health-high', p: 40, icon: 'fa-heart-pulse', color: 'pink', title: 'Здоровье и уход',
+          text: `Статья занимает ${pctStr(share('health') * 100)}. Проверьте программу «Доступные лекарства», декларацию с семейным врачом и бонусы аптек — часть денег можно сэкономить.` });
+      }
+      if (c.remainder > I * 0.1) {
+        t.push({ id: 'free-money', p: 45, icon: 'fa-seedling', color: 'green', title: `Свободно ${money(c.remainder)}`,
+          text: `Направьте хотя бы половину на депозит или ОВГЗ — за год это ${money(c.remainder / 2 * 12)} плюс проценты.` });
+      }
+
+      // Базовые советы, чтобы всегда было 3–4
+      const monthly = c.expenses;
+      t.push({ id: 'cushion', p: 12, icon: 'fa-shield-halved', color: 'teal', title: 'Подушка безопасности',
+        text: `Цель — 3–6 месяцев расходов: ${money(monthly * 3)} – ${money(monthly * 6)}. Держите её на отдельной карте или банке.` });
+      t.push({ id: 'rule-50-30-20', p: 10, icon: 'fa-scale-balanced', color: 'blue', title: 'Правило 50/30/20',
+        text: `Ориентир для вашего дохода: нужды ≤ ${money(I * 0.5)}, желания ≤ ${money(I * 0.3)}, накопления ≥ ${money(I * 0.2)}.` });
+      t.push({ id: 'auto-transfer', p: 8, icon: 'fa-calendar-check', color: 'orange', title: 'Автоперевод в день зарплаты',
+        text: `Настройте в банке регулярный перевод ${money(c.savings + c.reserve)} в копилку сразу после поступления дохода.` });
+
+      return t.sort((a, b) => b.p - a.p).slice(0, 4);
+    }
+
+    function renderTips(tips) {
+      const key = tips.map(x => x.title + x.text).join('|');
+      if (renderTips.last === key) return;
+      renderTips.last = key;
+      $('tips').innerHTML = tips.map((x, i) => `
+        <div class="row tip items-start py-3.5" data-tip="${x.id}" style="animation-delay:${i * 40}ms">
+          <div class="icon-sq mt-0.5" style="background:var(--${x.color})"><i class="fa-solid ${x.icon}"></i></div>
+          <div class="flex-1 min-w-0">
+            <div class="text-[15px] font-semibold">${x.title}</div>
+            <div class="text-[14px] leading-snug mt-0.5" style="color:var(--label2)">${x.text}</div>
+          </div>
+        </div>`).join('');
+    }
+
+    /* ---------- Обновление UI ---------- */
+    function update() {
+      const c = calc();
+      lastCalc = c;
+      const I = c.income;
+
+      // Суммы и доли полей
+      $('incomeTotal').textContent = money(I);
+      $('expensesTotal').textContent = money(c.expenses) + (I > 0 ? ` · ${pctStr(pct(c.expenses, I))} дохода` : '');
+      INCOME_FIELDS.forEach(f => {
+        $('share-' + f.id).textContent = I > 0 && state[f.id] ? `${pctStr(pct(state[f.id], I))} дохода` : f.sub;
+      });
+      EXPENSES.forEach(f => {
+        const v = c.exp[f.id];
+        let txt = v ? (I > 0 ? `${pctStr(pct(v, I))} дохода` : money(v)) : f.hint;
+        if (v && c.people > 1 && (f.id === 'food' || f.id === 'health')) txt += ` · ${money(v / c.people)} на чел.`;
+        $('share-' + f.id).textContent = txt;
+      });
+      ['groupMandatory', 'groupBasic', 'groupPersonal'].forEach(g => {
+        $('sub-' + g).textContent = money(EXPENSES.filter(f => f.group === g).reduce((a, f) => a + c.exp[f.id], 0));
+      });
+
+      // Степпер
+      $('peopleVal').textContent = c.people;
+      $('peopleHint').textContent = c.people === 1 ? 'Живу один / одна' : `${c.people} ${plural(c.people, ['человек', 'человека', 'человек'])} в бюджете`;
+      $('peopleMinus').disabled = c.people <= LIMITS.people[0];
+      $('peoplePlus').disabled = c.people >= LIMITS.people[1];
+
+      // Слайдеры
+      $('savingsPctLabel').textContent = state.savingsPct + '%';
+      $('savingsAmount').textContent = money(c.savings) + ' в мес.';
+      $('reservePctLabel').textContent = state.reservePct + '%';
+      $('reserveAmount').textContent = money(I * state.reservePct / 100);
+      $('reserveBox').style.display = state.reserveOn ? '' : 'none';
+      paintRange($('savingsPct')); paintRange($('reservePct'));
+
+      // Индикатор здоровья
+      const st = getStatus(c);
+      animateNumber($('remainder'), c.remainder);
+      $('remainder').style.color = c.remainder < 0 ? css('red') : '';
+      const pill = $('statusPill');
+      pill.dataset.status = st.key;
+      pill.style.background = `color-mix(in srgb, var(--${st.color}) 16%, transparent)`;
+      pill.style.color = `var(--${st.color})`;
+      pill.innerHTML = `<i class="fa-solid ${st.icon}"></i><span>${st.status}</span>`;
+      $('statusText').textContent = st.text;
+
+      $('statIncome').textContent = money(I);
+      $('statExpenses').textContent = money(c.expenses);
+      $('statSavings').textContent = money(c.savings + c.reserve);
+      $('statPerPerson').textContent = money(c.expenses / c.people);
+
+      // Полоса использования дохода + легенда
+      const base = Math.max(I, c.allocated) || 1;
+      const parts = [
+        { label: 'Расходы', v: c.expenses, color: 'blue' },
+        { label: 'Сбережения', v: c.savings, color: 'teal' },
+        { label: 'Резерв', v: c.reserve, color: 'yellow' },
+        c.remainder < 0 ? { label: 'Не хватает', v: -c.remainder, color: 'red' } : { label: 'Свободно', v: c.remainder, color: 'gray' },
+      ];
+      $('usageBar').innerHTML = parts.filter(p => p.color !== 'gray')
+        .map(p => `<span style="width:${p.v / base * 100}%;background:var(--${p.color})"></span>`).join('');
+      $('usageLegend').innerHTML = parts.filter(p => p.v > 0)
+        .map(p => `<span class="inline-flex items-center gap-1"><span class="dot" style="background:var(--${p.color})"></span>${p.label} ${pctStr(pct(p.v, I || base))}</span>`).join('');
+      $('usageRight').textContent = `из ${money(I)}`;
+
+      // Плавающая плашка
+      $('floatLabel').textContent = c.remainder < 0 ? 'Не хватает' : 'Останется';
+      $('floatValue').textContent = money(Math.abs(c.remainder));
+      $('floatValue').style.color = c.remainder < 0 ? css('red') : '';
+      $('floatDot').style.background = `var(--${st.color})`;
+
+      // Сегменты диаграммы
+      segments = EXPENSES.filter(f => c.exp[f.id] > 0).map(f => ({ key: f.id, label: f.short, value: c.exp[f.id], color: f.color }));
+      if (c.savings > 0) segments.push({ key: 'savings', label: 'Сбережения', value: c.savings, color: 'teal' });
+      if (c.reserve > 0) segments.push({ key: 'reserve', label: 'Резерв', value: c.reserve, color: 'yellow' });
+      if (c.remainder > 0) segments.push({ key: 'free', label: 'Свободно', value: c.remainder, color: 'gray' });
+
+      if (chart) {
+        chart.data.labels = segments.map(s => s.label);
+        chart.data.datasets[0].data = segments.map(s => s.value);
+        styleChart();
+        // Сохраняем скрытые пользователем сегменты
+        chart._hiddenIndices = {};
+        segments.forEach((s, i) => { if (hidden.has(s.key)) chart.toggleDataVisibility(i); });
+        chart.update();
+      }
+      renderLegend();
+      showCenter(null);
+      renderTips(buildTips(c));
+      save();
+    }
+
+    /* Плавная анимация главного числа */
+    function animateNumber(el, to) {
+      const from = el._val ?? to;
+      el._val = to;
+      cancelAnimationFrame(el._raf);
+      if (from === to) { el.textContent = money(to); return; }
+      const t0 = performance.now(), dur = 380;
+      const step = (t) => {
+        const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+        el.textContent = money(from + (to - from) * e);
+        if (k < 1) el._raf = requestAnimationFrame(step);
+      };
+      el._raf = requestAnimationFrame(step);
+    }
+
+    /* ---------- Старт ---------- */
+    const now = new Date();
+    const monthText = now.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }).replace(' г.', '');
+    document.querySelectorAll('.month-label').forEach(el => { el.textContent = monthText; });
+    syncInputs();
+    initChart();
+    applyTheme();
+    update();
+    setTab(state.tab, { scroll: false });
+
+    // Доступ для регресс-тестов (tests/)
+    window.BudgetApp = { setTab, calc, getStatus, buildTips, money, sanitize, DEFAULTS, STORAGE_KEY, get state() { return { ...state }; } };
+  </script>
+</body>
+</html>
