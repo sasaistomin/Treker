@@ -1,0 +1,45 @@
+// Service Worker: приложение открывается без интернета.
+// VERSION обновляется командой `npm run build` при каждом изменении index.html.
+const VERSION = '00230a96fb92';
+const CACHE = `budget-${VERSION}`;
+const ASSETS = [
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './icons/icon-180.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
+  './icons/splash-1179x2556.png',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('budget-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  const url = new URL(req.url);
+  // Чужие адреса (курс НБУ) — всегда из сети, без кэша Service Worker
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+
+  // Страница: сначала сеть (чтобы получать обновления), без сети — из кэша
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./index.html', copy)); return res; })
+        .catch(() => caches.match('./index.html'))
+    );
+    return;
+  }
+  // Остальное (иконки, манифест): из кэша, иначе из сети
+  event.respondWith(caches.match(req).then((hit) => hit || fetch(req)));
+});

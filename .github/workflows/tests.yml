@@ -1,0 +1,41 @@
+name: Регресс-тесты
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Браузеры Playwright (WebKit = Safari, Chromium)
+        run: npx playwright install --with-deps webkit chromium
+
+      - name: Сборка встраивает актуальные CSS/иконки/Chart.js
+        run: |
+          npm run build
+          git diff --exit-code -- index.html sw.js || (echo "::error::index.html не пересобран — запустите npm run build и закоммитьте результат" && exit 1)
+
+      # Эталонные скриншоты сняты на macOS — на Linux шрифты другие, поэтому сравнение скриншотов здесь пропускаем
+      - name: Тесты
+        run: npx playwright test --ignore-snapshots
+        env:
+          CI: true
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 7

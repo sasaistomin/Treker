@@ -25,4 +25,4 @@
 
 4. Формат вывода:
    - Выдай готовый единый HTML-файл (`index.html`), включающий HTML5, Tailwind CSS (через CDN), FontAwesome и Chart.js, который можно сразу открыть в браузере или сохранить на экран «Домой» на iPhone.
-</app_requirements>
+</app_requirements>    

@@ -5,10 +5,11 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 5_000, toHaveScreenshot: { maxDiffPixelRatio: 0.02 } },
   fullyParallel: true,
-  workers: 4, // не перегружаем CDN (Tailwind, Chart.js)
-  retries: 1,
+  workers: 4,
+  retries: process.env.CI ? 1 : 0,
   reporter: [['list']],
-  use: { baseURL: 'http://localhost:4173', locale: 'ru-RU', colorScheme: 'light' },
+  // Service Worker в тестах выключен (кэш мешал бы подменять сеть); отдельный тест включает его явно
+  use: { baseURL: 'http://localhost:4173', locale: 'ru-RU', colorScheme: 'light', serviceWorkers: 'block' },
   webServer: { command: 'node tests/server.mjs', url: 'http://localhost:4173', reuseExistingServer: true },
   // Основное целевое устройство — iPhone 14 Pro (393×852, @3x, Dynamic Island).
   projects: [
