@@ -2,9 +2,10 @@
 // VERSION обновляется командой `npm run build` при каждом изменении index.html.
 const VERSION = 'e22b350d2e8f';
 const CACHE = `budget-${VERSION}`;
+// Страница кэшируется только как './': некоторые хостинги (Neocities) перенаправляют index.html,
+// а перенаправленный ответ браузер не принимает при открытии страницы.
 const ASSETS = [
   './',
-  './index.html',
   './manifest.webmanifest',
   './icons/icon-180.png',
   './icons/icon-192.png',
@@ -39,8 +40,8 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
-        .then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./index.html', copy)); return res; })
-        .catch(() => caches.match('./index.html'))
+        .then((res) => { if (!res.ok || res.redirected) return res; const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./', copy)); return res; })
+        .catch(() => caches.match('./'))
     );
     return;
   }
