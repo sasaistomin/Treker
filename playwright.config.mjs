@@ -9,7 +9,8 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: [['list']],
   // Service Worker в тестах выключен (кэш мешал бы подменять сеть); отдельный тест включает его явно
-  use: { baseURL: 'http://localhost:4173', locale: 'ru-RU', colorScheme: 'light', serviceWorkers: 'block' },
+  // trace: при падении сохраняется запись (шаги, DOM, сеть, консоль) — чтобы разобрать редкие сбои
+  use: { baseURL: 'http://localhost:4173', locale: 'ru-RU', colorScheme: 'light', serviceWorkers: 'block', trace: 'retain-on-failure' },
   webServer: { command: 'node tests/server.mjs', url: 'http://localhost:4173', reuseExistingServer: true },
   // Основное целевое устройство — iPhone 14 Pro (393×852, @3x, Dynamic Island).
   projects: [

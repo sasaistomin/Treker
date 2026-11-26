@@ -1,6 +1,6 @@
 // Service Worker: приложение открывается без интернета.
 // VERSION обновляется командой `npm run build` при каждом изменении index.html.
-const VERSION = '00230a96fb92';
+const VERSION = 'e22b350d2e8f';
 const CACHE = `budget-${VERSION}`;
 const ASSETS = [
   './',
@@ -13,8 +13,12 @@ const ASSETS = [
   './icons/splash-1179x2556.png',
 ];
 
+// Новая версия ждёт, пока пользователь нажмёт «Обновить» (плашка в приложении)
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
+});
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {

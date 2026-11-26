@@ -60,7 +60,7 @@ test.describe('Валюта — гривна', () => {
     expect(body).toContain('₴');
     await expect.poll(() => text(page, '#remainder')).toMatch(/₴$/);
     // У каждого поля ввода суффикс ₴
-    await expect(page.locator('.money-box')).toHaveCount(10); // 2 дохода + 6 категорий + 2 поля цели
+    await expect(page.locator('.money-box')).toHaveCount(8); // 2 дохода + 6 категорий
     for (const box of await page.locator('.money-box').all()) await expect(box).toContainText('₴');
   });
 
@@ -567,7 +567,7 @@ async function addTx(page, { amount, cat, note = '' }) {
   await page.locator('#addTxBtn').click();
   await expect(page.locator('#fsheet')).toHaveClass(/open/);
   await page.locator('#txAmount').fill(String(amount));
-  if (cat) await page.locator(`#txCats [data-cat="${cat}"]`).click();
+  if (cat) await page.locator(`#txCats [data-chip="${cat}"]`).click();
   if (note) await page.locator('#txNote').fill(note);
   await page.locator('#fsheetSave').click();
 }
@@ -579,7 +579,7 @@ test.describe('Траты: план и факт', () => {
     await page.locator('#addTxBtn').click();
     await page.locator('#txAmount').fill('350+120+89');
     await expect.poll(() => text(page, '#txPreview')).toBe('= 559 ₴');
-    await page.locator('#txCats [data-cat="food"]').click();
+    await page.locator('#txCats [data-chip="food"]').click();
     await page.locator('#txNote').fill('Сильпо');
     await page.locator('#fsheetSave').click();
     await expect(page.locator('#fsheet')).not.toHaveClass(/open/);
@@ -622,13 +622,32 @@ test.describe('Траты: план и факт', () => {
     expect((await page.evaluate(() => window.BudgetApp.state)).tx).toHaveLength(0);
   });
 
-  test('удаление траты', async ({ page }) => {
+  test('удаление операции и отмена удаления', async ({ page }) => {
     await open(page);
     await addTx(page, { amount: 500, cat: 'fun' });
     await page.locator('#txList [data-tx]').click();
-    await page.locator('#confirmDelTx').click();
+    await page.locator('#txDelete').click();
     await expect(page.locator('#txList [data-tx]')).toHaveCount(0);
-    await expect(page.locator('#txList')).toContainText('Пока нет трат');
+    await expect(page.locator('#txList')).toContainText('Пока нет операций');
+    await page.locator('#toastAction').click(); // «Отменить»
+    await expect(page.locator('#txList [data-tx]')).toHaveCount(1);
+  });
+
+  test('редактирование операции: сумма, категория, комментарий', async ({ page }) => {
+    await open(page);
+    await addTx(page, { amount: 500, cat: 'fun', note: 'Кино' });
+    await page.locator('#txList [data-tx]').click();
+    await expect(page.locator('#fsheetTitle')).toHaveText('Изменить операцию');
+    await expect(page.locator('#txAmount')).toHaveValue('500');
+    await expect(page.locator('#txNote')).toHaveValue('Кино');
+    await page.locator('#txAmount').fill('650');
+    await page.locator('#txCats [data-chip="food"]').click();
+    await page.locator('#txNote').fill('Кино и попкорн');
+    await page.locator('#fsheetSave').click();
+    const tx = (await page.evaluate(() => window.BudgetApp.state)).tx;
+    expect(tx).toHaveLength(1);
+    expect(tx[0]).toMatchObject({ amount: 650, cat: 'food', note: 'Кино и попкорн' });
+    expect(await text(page, '[data-progress="food"]')).toContain('650 ₴ из 10 000 ₴');
   });
 
   test('переключение месяцев: прошлый месяц и запрет будущего', async ({ page }) => {
@@ -754,35 +773,79 @@ test.describe('Свои категории', () => {
 });
 
 /* ================================================================== */
-/* 7. Цель накоплений                                                   */
-test.describe('Цель накоплений', () => {
-  test('срок до цели и карточка на графике', async ({ page }) => {
+/* 7 / 10. Цели накоплений (несколько, с долями)                        */
+async function addGoal(page, { name, amount, saved }) {
+  const n = await page.locator('#goalsList [data-goal]').count();
+  await page.locator('#addGoalBtn').click();
+  const g = page.locator('#goalsList [data-goal]').nth(n); // фиксированный индекс, а не «последняя»
+  await g.locator('[data-gname]').fill(name);
+  await g.locator('input[id^="gamt-"]').fill(String(amount));
+  if (saved) await g.locator('input[id^="gsav-"]').fill(String(saved));
+  await page.evaluate(() => document.activeElement.blur());
+  return g;
+}
+
+test.describe('Цели накоплений', () => {
+  test('одна цель: срок и карточка на графике', async ({ page }) => {
     await open(page);
-    await page.locator('#goalName').fill('Ноутбук');
-    await fillMoney(page, 'goalAmount', '43000');
-    await page.evaluate(() => document.activeElement.blur());
-    await expect(page.locator('#goalEta')).toContainText('10 месяцев'); // 43 000 / 4 300
+    const g = await addGoal(page, { name: 'Ноутбук', amount: 43000 });
+    await expect(g.locator('[id^="geta-"]')).toContainText('10 месяцев'); // 43 000 / 4 300
+    await expect(page.locator('#goalsNote')).toContainText('100%');
     await goTab(page, 'chart');
-    await expect(page.locator('#goalCard')).toBeVisible();
-    await expect(page.locator('#goalTitle')).toHaveText('Ноутбук');
+    await expect(page.locator('[data-goal-card]')).toHaveCount(1);
+    await expect(page.locator('[data-goal-card]')).toContainText('Ноутбук');
     await goTab(page, 'input');
-    await fillMoney(page, 'goalSaved', '21500');
-    await expect(page.locator('#goalEta')).toContainText('5 месяцев');
-    await fillMoney(page, 'goalSaved', '50000');
-    await expect(page.locator('#goalEta')).toContainText('Цель достигнута');
+    await g.locator('input[id^="gsav-"]').fill('50000');
+    await expect(g.locator('[id^="geta-"]')).toContainText('Цель достигнута');
+  });
+
+  test('две цели делят сбережения по долям', async ({ page }) => {
+    await open(page);
+    const a = await addGoal(page, { name: 'Отпуск', amount: 21500 });
+    // Вторая цель получает свободный остаток доли (0%) — делим 50 / 50
+    const b = await addGoal(page, { name: 'Подушка', amount: 43000 });
+    for (let i = 0; i < 5; i++) await a.locator('[data-gshare][data-d="-10"]').click();
+    for (let i = 0; i < 5; i++) await b.locator('[data-gshare][data-d="10"]').click();
+    await expect(a.locator('[id^="gshare-"]')).toHaveText('50%');
+    await expect(b.locator('[id^="gshare-"]')).toHaveText('50%');
+    await expect(a.locator('[id^="geta-"]')).toContainText('10 месяцев'); // 21 500 / 2 150
+    await expect(b.locator('[id^="geta-"]')).toContainText('20 месяцев'); // 43 000 / 2 150
+    await expect(page.locator('#goalsNote')).toContainText('100%');
+    // Перебор долей
+    await b.locator('[data-gshare][data-d="10"]').click();
+    await expect(page.locator('#goalsNote')).toContainText('больше 100%');
+    await goTab(page, 'chart');
+    await expect(page.locator('[data-goal-card]')).toHaveCount(2);
+  });
+
+  test('удаление цели с отменой', async ({ page }) => {
+    await open(page);
+    const g = await addGoal(page, { name: 'Велосипед', amount: 10000 });
+    await g.locator('[data-gdel]').click();
+    await expect(page.locator('#goalsList [data-goal]')).toHaveCount(0);
+    await page.locator('#toastAction').click();
+    await expect(page.locator('#goalsList [data-goal]')).toHaveCount(1);
+    await expect(page.locator('[data-gname]')).toHaveValue('Велосипед');
   });
 
   test('без сбережений — подсказка включить их', async ({ page }) => {
     await open(page);
     await setRange(page, 'savingsPct', 0);
-    await fillMoney(page, 'goalAmount', '10000');
-    await expect(page.locator('#goalEta')).toContainText('Включите сбережения');
+    const g = await addGoal(page, { name: 'X', amount: 10000 });
+    await expect(g.locator('[id^="geta-"]')).toContainText('Включите сбережения');
   });
 
-  test('без цели карточка скрыта', async ({ page }) => {
+  test('цель из прошлой версии переносится', async ({ page }) => {
+    await open(page, { [KEY]: { goal: { name: 'Ноутбук', amount: 60000, saved: 12000 } } });
+    const s = await page.evaluate(() => window.BudgetApp.state);
+    expect(s.goals).toEqual([expect.objectContaining({ name: 'Ноутбук', amount: 60000, saved: 12000, share: 100 })]);
+    await expect(page.locator('[data-gname]')).toHaveValue('Ноутбук');
+  });
+
+  test('без целей карточек на графике нет', async ({ page }) => {
     await open(page);
     await goTab(page, 'chart');
-    await expect(page.locator('#goalCard')).toBeHidden();
+    await expect(page.locator('[data-goal-card]')).toHaveCount(0);
   });
 });
 
@@ -873,7 +936,8 @@ test.describe('Резервная копия и «Поделиться»', () =>
     expect(download.suggestedFilename()).toMatch(/^budget-\d{4}-\d{2}-\d{2}\.json$/);
     const path = await download.path();
     const json = JSON.parse(await (await import('node:fs/promises')).readFile(path, 'utf8'));
-    expect(json).toMatchObject({ app: 'budget-uah', version: 2 });
+    expect(json).toMatchObject({ app: 'budget-uah', version: 3 });
+    expect(json.data.lock).toBeNull(); // ключ Face ID не попадает в копию
     expect(json.data.tx).toHaveLength(1);
 
     // Портим данные и восстанавливаем
@@ -899,8 +963,8 @@ test.describe('Резервная копия и «Поделиться»', () =>
       goal: { name: 'x'.repeat(100), amount: 'abc' },
     }));
     expect(r.tx).toHaveLength(1);
-    expect(r.goal.name).toHaveLength(40);
-    expect(r.goal.amount).toBe(0);
+    expect(r.goals[0].name).toHaveLength(40);
+    expect(r.goals[0].amount).toBe(0);
   });
 
   test('«Поделиться итогом» — картинка PNG через меню iOS', async ({ page }) => {
@@ -966,5 +1030,364 @@ test.describe('Доступность', () => {
     await goTab(page, 'spend');
     await expect(page.locator('#tab-spend')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('#panel-spend')).toHaveAttribute('role', 'tabpanel');
+  });
+});
+
+/* ================================================================== */
+/* Фиксированная дата для тестов, зависящих от календаря               */
+const FIXED_NOW = new Date('2026-11-15T12:00:00');
+const fixClock = (page) => page.clock.setFixedTime(FIXED_NOW);
+
+/* 3. Обновление приложения                                             */
+test.describe('Новая версия приложения', () => {
+  test.use({ serviceWorkers: 'allow' });
+  test('плашка «Доступна новая версия» и обновление по кнопке', async ({ page, request }) => {
+    test.skip(!test.info().project.name.includes('chromium'), 'Service Worker проверяем в Chromium');
+    await open(page);
+    await page.waitForFunction(() => navigator.serviceWorker?.controller, null, { timeout: 15_000 });
+    await expect(page.locator('#updateBar')).not.toHaveClass(/show/);
+    await request.post('/__test/bump-sw'); // сервер начинает отдавать «новую» версию sw.js
+    await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+    await expect(page.locator('#updateBar')).toHaveClass(/show/, { timeout: 15_000 });
+    await Promise.all([page.waitForEvent('load'), page.locator('#updateBtn').click()]);
+    await page.waitForFunction(() => window.BudgetApp);
+    await expect(page.locator('#updateBar')).not.toHaveClass(/show/);
+  });
+});
+
+/* 5. Украинский язык                                                   */
+test.describe('Українська мова', () => {
+  const RUSSIAN_ONLY = /[ыэёъЫЭЁЪ]/;
+
+  test('переключение на украинский: весь интерфейс переведён', async ({ page }) => {
+    await open(page);
+    await page.locator('#langSeg [data-lang="uk"]').click();
+    await expect(page.locator('#panel-input h1')).toHaveText('Дані');
+    await expect(page.locator('#tab-spend')).toContainText('Витрати');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'uk');
+    // Пройти по всем вкладкам и формам, затем проверить, что не осталось русского текста
+    const collect = () => page.evaluate(() => document.body.innerText);
+    const texts = [await collect()];
+    await addTx(page, { amount: 300, cat: 'food', note: 'АТБ' });
+    texts.push(await collect());
+    await page.locator('#addIncomeBtn').click(); texts.push(await collect()); await page.locator('#fsheetCancel').click();
+    await page.locator('#addRecBtn').click(); texts.push(await collect()); await page.locator('#fsheetCancel').click();
+    await goTab(page, 'chart'); texts.push(await collect());
+    await goTab(page, 'input');
+    await page.locator('#addCatBtn').click(); texts.push(await collect()); await page.locator('#fsheetCancel').click();
+    await page.locator('#resetBtn').click(); texts.push(await collect()); await page.locator('#sheetCancel').click();
+    await addGoal(page, { name: 'Ноутбук', amount: 43000 }); texts.push(await collect());
+    for (const s of texts) {
+      const bad = s.split('\n').filter(l => RUSSIAN_ONLY.test(l) && !l.includes('Русский'));
+      expect(bad).toEqual([]);
+    }
+    expect(await page.evaluate(() => window.BudgetApp.i18nMissing)).toEqual([]);
+    expect(await text(page, '#peopleHint')).toBe('2 людини у бюджеті');
+    expect(await text(page, '.month-label >> nth=0')).toMatch(/листопад|грудень|січень|лютий|березень|квітень|травень|червень|липень|серпень|вересень|жовтень/i);
+  });
+
+  test('язык сохраняется, обратно на русский', async ({ page }) => {
+    await open(page);
+    await page.locator('#langSeg [data-lang="uk"]').click();
+    await expect.poll(async () => (await stored(page))?.lang).toBe('uk');
+    await page.reload();
+    await expect(page.locator('#panel-input h1')).toHaveText('Дані');
+    await page.locator('#langSeg [data-lang="ru"]').click();
+    await expect(page.locator('#panel-input h1')).toHaveText('Данные');
+    await expect(page.locator('#txSearch')).toHaveAttribute('placeholder', 'Поиск: магазин, комментарий, сумма');
+    expect(await text(page, '#peopleHint')).toBe('2 человека в бюджете');
+  });
+
+  test.describe('iPhone на украинском', () => {
+    test.use({ locale: 'uk-UA' });
+    test('язык по умолчанию — украинский', async ({ page }) => {
+      await open(page);
+      await expect(page.locator('#panel-input h1')).toHaveText('Дані');
+    });
+  });
+});
+
+/* 6. Регулярные платежи                                                */
+async function addRec(page, { name, amount, cat, day, now = true }) {
+  await goTab(page, 'spend');
+  await page.locator('#addRecBtn').click();
+  await page.locator('#recName').fill(name);
+  await page.locator('#recAmount').fill(String(amount));
+  if (cat) await page.locator(`#recCats [data-chip="${cat}"]`).click();
+  const cur = Number(await page.locator('#recDayVal').innerText());
+  for (let i = 0; i < Math.abs(day - cur); i++) await page.locator(day > cur ? '#recDayPlus' : '#recDayMinus').click();
+  if (!now) await page.locator('#recNow').uncheck();
+  await page.locator('#fsheetSave').click();
+}
+
+test.describe('Регулярные платежи', () => {
+  test('день уже наступил — платёж сразу записан, без дублей после перезагрузки', async ({ page }) => {
+    await fixClock(page);
+    await open(page);
+    await addRec(page, { name: 'Netflix', amount: 249, cat: 'fun', day: 5 });
+    await expect(page.locator('#recList [data-rec]')).toContainText('записан в этом месяце');
+    let s = await page.evaluate(() => window.BudgetApp.state);
+    expect(s.tx).toEqual([expect.objectContaining({ amount: 249, cat: 'fun', note: 'Netflix', date: '2026-11-05' })]);
+    await page.reload();
+    s = await page.evaluate(() => window.BudgetApp.state);
+    expect(s.tx).toHaveLength(1);
+  });
+
+  test('день ещё не наступил — запишется позже', async ({ page }) => {
+    await fixClock(page);
+    await open(page);
+    await addRec(page, { name: 'Кредит', amount: 3000, cat: 'rent', day: 20 });
+    await expect(page.locator('#recList')).toContainText('запишется 20 числа');
+    expect((await page.evaluate(() => window.BudgetApp.state)).tx).toHaveLength(0);
+  });
+
+  test('«Записать и за этот месяц» выключено — без записи', async ({ page }) => {
+    await fixClock(page);
+    await open(page);
+    await addRec(page, { name: 'Аренда', amount: 12000, cat: 'rent', day: 1, now: false });
+    expect((await page.evaluate(() => window.BudgetApp.state)).tx).toHaveLength(0);
+  });
+
+  test('в новом месяце платёж записывается сам при открытии', async ({ page }) => {
+    await fixClock(page);
+    await open(page, { [KEY]: { recurring: [{ id: 'r1', name: 'Spotify', cat: 'fun', amount: 199, day: 3, last: '2026-10' }] } });
+    const s = await page.evaluate(() => window.BudgetApp.state);
+    expect(s.tx).toEqual([expect.objectContaining({ date: '2026-11-03', amount: 199, rec: 'r1' })]);
+    expect(s.recurring[0].last).toBe('2026-11');
+    await expect(page.locator('#toast')).toContainText('Регулярные платежи записаны');
+  });
+
+  test('редактирование и удаление платежа', async ({ page }) => {
+    await fixClock(page);
+    await open(page);
+    await addRec(page, { name: 'Кредит', amount: 3000, cat: 'rent', day: 20 });
+    await page.locator('#recList [data-rec]').click();
+    await page.locator('#recAmount').fill('3500');
+    await page.locator('#fsheetSave').click();
+    await expect(page.locator('#recList')).toContainText('3 500 ₴');
+    await page.locator('#recList [data-rec]').click();
+    await page.locator('#recDelete').click();
+    await expect(page.locator('#recList')).toContainText('Пока нет регулярных платежей');
+  });
+});
+
+/* 7. Импорт выписки банка                                              */
+test.describe('Импорт выписки банка', () => {
+  const fixture = async (name) => (await import('node:fs')).readFileSync(new URL('./fixtures/' + name, import.meta.url), 'utf8');
+
+  test('разбор выписки Monobank: только списания, категории по MCC и названию', async ({ page }) => {
+    await open(page);
+    const csv = await fixture('monobank.csv');
+    const r = await page.evaluate((csv) => {
+      const { parseBankCSV, guessCategory } = window.BudgetApp;
+      return parseBankCSV(csv).map(x => ({ ...x, cat: guessCategory(x.note, x.mcc) }));
+    }, csv);
+    expect(r.map(x => [x.date, x.amount, x.note, x.cat])).toEqual([
+      ['2026-11-14', 1241, 'Сільпо', 'food'],
+      ['2026-11-13', 189, 'Uber', 'transport'],
+      ['2026-11-11', 249, 'Netflix', 'fun'],
+      ['2026-11-10', 356, 'Аптека Доброго Дня', 'health'],
+      ['2026-11-09', 500, 'ФОП Іваненко', null],
+    ]);
+  });
+
+  test('разбор выписки ПриватБанка (заголовок над таблицей, запятые в суммах)', async ({ page }) => {
+    await open(page);
+    const csv = await fixture('privatbank.csv');
+    const r = await page.evaluate((csv) => {
+      const { parseBankCSV, guessCategory } = window.BudgetApp;
+      return parseBankCSV(csv).map(x => ({ ...x, cat: guessCategory(x.note + ' ' + x.bankCat, x.mcc) }));
+    }, csv);
+    expect(r.map(x => [x.date, x.amount, x.note, x.cat])).toEqual([
+      ['2026-11-14', 320, 'АТБ-Маркет', 'food'],
+      ['2026-11-13', 410, 'Львівські пляцки', 'fun'],
+      ['2026-11-11', 1150, 'YASNO електроенергія', 'utilities'],
+    ]);
+  });
+
+  test('импорт через интерфейс: «Другое» для неизвестных, повторный импорт без дублей', async ({ page }) => {
+    await fixClock(page);
+    await open(page);
+    const file = new URL('./fixtures/monobank.csv', import.meta.url).pathname;
+    await page.locator('#bankFile').setInputFiles(file);
+    await expect(page.locator('#sheetTitle')).toContainText('Найдено 5 трат');
+    await page.locator('#confirmBankImport').click();
+    await expect(page.locator('#panel-spend')).toBeVisible();
+    await expect(page.locator('#txList [data-tx]')).toHaveCount(5);
+    const s = await page.evaluate(() => window.BudgetApp.state);
+    expect(s.categories.some(c => c.id === 'other')).toBe(true);
+    expect(s.tx.find(x => x.note === 'ФОП Іваненко').cat).toBe('other');
+    await page.locator('#bankFile').setInputFiles(file);
+    await expect(page.locator('#toast')).toContainText('уже записаны');
+  });
+
+  test('не выписка — понятное сообщение', async ({ page }) => {
+    await open(page);
+    await page.locator('#bankFile').setInputFiles({ name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from('a;b\n1;2') });
+    await expect(page.locator('#toast')).toContainText('Не похоже на выписку');
+  });
+});
+
+/* 8. Фактический доход                                                 */
+test.describe('Фактический доход', () => {
+  test('запись дохода: «получено из плана», в списке с плюсом, не влияет на траты', async ({ page }) => {
+    await open(page);
+    await goTab(page, 'spend');
+    await page.locator('#addIncomeBtn').click();
+    await expect(page.locator('#txKindSeg [data-kind="inc"]')).toHaveAttribute('aria-checked', 'true');
+    await page.locator('#txAmount').fill('35000');
+    await page.locator('#txCats [data-chip="salary"]').click();
+    await page.locator('#fsheetSave').click();
+    expect(await text(page, '#incomeGot')).toBe('35 000 ₴');
+    expect(norm(await page.locator('#incomeInfo').innerText())).toContain('Ещё ожидается 8 000 ₴ из 43 000 ₴');
+    expect(await text(page, '#spentTotal')).toBe('0 ₴');
+    expect(norm(await page.locator('#txList [data-tx]').innerText())).toContain('+35 000 ₴');
+  });
+});
+
+/* 9. Аналитика                                                         */
+test.describe('Аналитика трат', () => {
+  test('прогноз, сравнение с тем же периодом прошлого месяца, крупные траты', async ({ page }) => {
+    await fixClock(page);
+    await open(page, { [KEY]: { tx: [
+      { id: 'a1', cat: 'food', amount: 6000, note: 'Сільпо', date: '2026-11-10' },
+      { id: 'a2', cat: 'fun', amount: 1500, note: 'Концерт', date: '2026-11-12' },
+      { id: 'b1', cat: 'food', amount: 4000, note: '', date: '2026-10-08' },
+      { id: 'b2', cat: 'fun', amount: 1000, note: '', date: '2026-10-14' },
+      { id: 'b3', cat: 'food', amount: 9000, note: '', date: '2026-10-25' }, // после 15-го — не сравниваем
+    ] } });
+    await goTab(page, 'spend');
+    const row = async (id) => norm(await page.locator(`[data-analytics="${id}"]`).innerText());
+    // 7 500 за 15 дней → 15 000 за 30 дней
+    expect(await row('forecast')).toContain('Прогноз до конца месяца: 15 000 ₴');
+    // 7 500 против 5 000 к 15-му числу → +50%
+    expect(await row('compare')).toContain('+50%');
+    expect(await row('cmp-food')).toContain('+50%');
+    expect(await row('top')).toContain('Сільпо — 6 000 ₴');
+  });
+
+  test('без трат — подсказка', async ({ page }) => {
+    await open(page);
+    await goTab(page, 'spend');
+    await expect(page.locator('#analytics')).toContainText('Запишите несколько трат');
+  });
+});
+
+/* 11. Поиск и фильтр                                                   */
+test.describe('Поиск и фильтр операций', () => {
+  test('поиск по комментарию и сумме, фильтр по категории и доходам', async ({ page }) => {
+    await fixClock(page);
+    await open(page, { [KEY]: { tx: [
+      { id: 'a1', cat: 'food', amount: 1240, note: 'Сільпо', date: '2026-11-10' },
+      { id: 'a2', cat: 'food', amount: 320, note: 'АТБ', date: '2026-11-11' },
+      { id: 'a3', cat: 'fun', amount: 249, note: 'Netflix', date: '2026-11-05' },
+      { id: 'a4', kind: 'inc', src: 'salary', amount: 35000, note: '', date: '2026-11-01' },
+    ] } });
+    await goTab(page, 'spend');
+    await expect(page.locator('#txList [data-tx]')).toHaveCount(4);
+    await page.locator('#txSearch').fill('сільпо');
+    await expect(page.locator('#txList [data-tx]')).toHaveCount(1);
+    await page.locator('#txSearch').fill('249');
+    await expect(page.locator('#txList [data-tx]')).toHaveCount(1);
+    await page.locator('#txSearch').fill('ничего такого');
+    await expect(page.locator('#txList')).toContainText('Ничего не найдено');
+    await page.locator('#txSearch').fill('');
+    await page.locator('#txFilter [data-chip="food"]').click();
+    await expect(page.locator('#txList [data-tx]')).toHaveCount(2);
+    await page.locator('#txFilter [data-chip="inc"]').click();
+    await expect(page.locator('#txList [data-tx]')).toHaveCount(1);
+    await page.locator('#txFilter [data-chip="all"]').click();
+    await expect(page.locator('#txList [data-tx]')).toHaveCount(4);
+  });
+});
+
+/* 12. Экспорт в CSV                                                    */
+test.describe('Экспорт в CSV', () => {
+  test('CSV для Excel: BOM, «;», защита от формул', async ({ page }) => {
+    await page.addInitScript(() => { Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true }); });
+    await open(page, { [KEY]: { tx: [
+      { id: 'a1', cat: 'food', amount: 1240, note: 'Сільпо; "акція"', date: '2026-11-10' },
+      { id: 'a2', cat: 'fun', amount: 100, note: '=HYPERLINK("x")', date: '2026-11-11' },
+      { id: 'a3', kind: 'inc', src: 'salary', amount: 35000, note: '', date: '2026-11-01' },
+    ] } });
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#csvBtn').click()]);
+    expect(download.suggestedFilename()).toMatch(/^budget-operations-\d{4}-\d{2}-\d{2}\.csv$/);
+    const csv = (await import('node:fs')).readFileSync(await download.path(), 'utf8');
+    expect(csv.charCodeAt(0)).toBe(0xFEFF);
+    const lines = csv.slice(1).split('\r\n');
+    expect(lines[0]).toBe('Дата;Тип;Категория;Сумма, ₴;Комментарий');
+    expect(lines[1]).toBe('2026-11-01;Доход;Зарплата;35000;');
+    expect(lines[2]).toBe('2026-11-10;Трата;Продукты;1240;"Сільпо; ""акція"""');
+    expect(lines[3]).toBe('2026-11-11;Трата;Развлечения;100;"\'=HYPERLINK(""x"")"');
+  });
+});
+
+/* 13. Скрытие сумм и Face ID                                           */
+test.describe('Скрытие сумм', () => {
+  test('кнопка-глаз прячет суммы везде и сохраняется', async ({ page }) => {
+    await open(page);
+    await page.locator('#privacyBtn').click();
+    await expect(page.locator('#privacyBtn')).toHaveAttribute('aria-pressed', 'true');
+    expect(await text(page, '#floatValue')).toBe('••• ₴');
+    expect(await page.locator('#in-salary').evaluate(el => getComputedStyle(el).webkitTextSecurity)).toBe('disc');
+    await goTab(page, 'chart');
+    expect(await text(page, '#remainder')).toBe('••• ₴');
+    expect(await text(page, '#statIncome')).toBe('••• ₴');
+    expect(norm(await page.locator('#tips').innerText())).not.toMatch(/\d \d{3} ₴/);
+    await page.reload();
+    expect(await text(page, '#remainder')).toBe('••• ₴');
+    await page.locator('#privacyBtn').click();
+    await expect.poll(() => text(page, '#remainder')).toBe('5 850 ₴');
+  });
+});
+
+test.describe('Вход по Face ID', () => {
+  async function virtualFaceId(page) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
+      protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+    } });
+    return { cdp, authenticatorId };
+  }
+
+  test('включение, блокировка после перезапуска, разблокировка', async ({ page }) => {
+    test.skip(!test.info().project.name.includes('chromium'), 'Виртуальный Face ID (WebAuthn) есть только в Chromium');
+    await open(page);
+    await virtualFaceId(page);
+    await page.locator('#lockOn').check();
+    await expect(page.locator('#toast')).toContainText('Вход по Face ID включён');
+    await expect.poll(async () => (await stored(page))?.lock?.credId).toBeTruthy();
+    await page.reload();
+    await expect(page.locator('#lockScreen')).toBeVisible();
+    await expect(page.locator('main')).toBeHidden();
+    await page.locator('#unlockBtn').click();
+    await expect(page.locator('#lockScreen')).toBeHidden();
+    await expect(page.locator('main')).toBeVisible();
+  });
+
+  test('ключ удалён: после двух неудач можно отключить защиту', async ({ page }) => {
+    test.skip(!test.info().project.name.includes('chromium'), 'Виртуальный Face ID (WebAuthn) есть только в Chromium');
+    await open(page);
+    const { cdp, authenticatorId } = await virtualFaceId(page);
+    await page.locator('#lockOn').check();
+    await expect.poll(async () => (await stored(page))?.lock?.credId).toBeTruthy();
+    await cdp.send('WebAuthn.clearCredentials', { authenticatorId });
+    await page.reload();
+    await page.locator('#unlockBtn').click();
+    await expect(page.locator('#lockMsg')).toContainText('Не удалось подтвердить');
+    await page.locator('#unlockBtn').click();
+    await page.locator('#lockHelp').click();
+    await page.locator('#confirmUnlockReset').click();
+    await expect(page.locator('#lockScreen')).toBeHidden();
+    await expect.poll(async () => (await stored(page))?.lock).toBeNull();
+  });
+
+  test('без Face ID на устройстве переключатель не включается', async ({ page }) => {
+    await page.addInitScript(() => { window.PublicKeyCredential = undefined; });
+    await open(page);
+    await page.locator('#lockOn').click();
+    await expect(page.locator('#toast')).toContainText('Face ID недоступен');
+    await expect(page.locator('#lockOn')).not.toBeChecked();
   });
 });
